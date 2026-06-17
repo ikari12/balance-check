@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>⚖️ 左右バランス分析 — AIで膝の左右差を測定</title>
+<meta name="description" content="スマホのカメラまたは動画ファイルから，AIが膝外反角の左右差（Limb Symmetry Index）を自動計測します．登山・ランニングの怪我予防に．">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg-0: #0e1117; --bg-1: #161b22; --bg-2: #1c2333;
+  --text-0: #e6edf3; --text-1: #b0b8c4; --text-2: #6e7a8a;
+  --accent: #6ee7b7; --accent-2: #f87171; --amber: #fbbf24;
+  --blue: #60a5fa; --purple: #a78bfa;
+  --border: rgba(255,255,255,0.08);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: 'Inter', -apple-system, sans-serif;
+  background: var(--bg-0); color: var(--text-0);
+  min-height: 100vh;
+}
+.container { max-width: 960px; margin: 0 auto; padding: 1.5rem; }
+
+h1 { font-size: 1.4rem; font-weight: 700; margin-bottom: 0.3rem; }
+.subtitle { color: var(--text-2); font-size: 0.85rem; margin-bottom: 1.5rem; line-height: 1.6; }
+
+.card {
+  background: var(--bg-1); border-radius: 14px; padding: 1.2rem;
+  border: 1px solid var(--border); margin-bottom: 1rem;
+}
+.card h2 { font-size: 1.05rem; font-weight: 600; margin-bottom: 0.8rem; color: var(--accent); }
+
+/* Mode Toggle */
+.mode-toggle {
+  display: flex; gap: 0; border-radius: 10px; overflow: hidden;
+  border: 1px solid var(--border); margin-bottom: 1rem;
+}
+.mode-btn {
+  flex: 1; padding: 0.8rem; text-align: center; cursor: pointer;
+  background: var(--bg-2); color: var(--text-2); font-size: 0.9rem;
+  font-weight: 600; border: none; transition: all 0.2s;
+}
+.mode-btn.active { background: var(--accent); color: #0e1117; }
+.mode-btn:hover:not(.active) { color: var(--text-0); }
+
+/* Upload area */
+.upload-area {
+  border: 2px dashed var(--border); border-radius: 12px;
+  padding: 2rem; text-align: center; cursor: pointer;
+  transition: border-color 0.3s, background 0.3s;
+}
+.upload-area:hover { border-color: var(--accent); background: rgba(110,231,183,0.03); }
+.upload-area.active { border-color: var(--accent); background: rgba(110,231,183,0.06); }
+.upload-icon { font-size: 2.5rem; margin-bottom: 0.5rem; }
+.upload-text { color: var(--text-2); font-size: 0.9rem; }
+
+/* Video + Canvas */
+.video-container {
+  position: relative; width: 100%; border-radius: 10px; overflow: hidden;
+  background: #000; margin-bottom: 1rem; display: none;
+}
+video, canvas { width: 100%; display: block; }
+canvas { position: absolute; top: 0; left: 0; }
+
+.live-indicator {
+  position: absolute; top: 8px; right: 8px; background: rgba(248,113,113,0.9);
+  color: white; font-size: 0.7rem; font-weight: 700; padding: 0.2rem 0.5rem;
+  border-radius: 4px; display: none; animation: blink 1.5s infinite;
+}
+@keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+.live-stats {
+  position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.8);
+  color: var(--accent); font-size: 0.75rem; padding: 0.4rem 0.6rem;
+  border-radius: 6px; font-family: monospace; display: none;
+  line-height: 1.6;
+}
+
+/* Progress */
+.progress-bar {
+  width: 100%; height: 4px; background: var(--bg-2); border-radius: 2px;
+  margin: 0.8rem 0; overflow: hidden; display: none;
+}
+.progress-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.2s; }
+
+/* Results */
+.results { display: none; }
+
+/* L vs R comparison */
+.lr-grid { display: grid; grid-template-columns: 1fr auto 1fr; gap: 0; margin-bottom: 1.2rem; }
+.lr-header {
+  text-align: center; padding: 0.6rem; font-weight: 700; font-size: 0.9rem;
+  border-bottom: 2px solid var(--border);
+}
+.lr-header.left { color: var(--blue); }
+.lr-header.center { color: var(--text-2); font-size: 0.8rem; }
+.lr-header.right { color: var(--accent-2); }
+.lr-cell {
+  padding: 0.8rem 0.6rem; text-align: center; font-size: 1.4rem; font-weight: 700;
+  border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: center;
+}
+.lr-cell.left { color: var(--blue); }
+.lr-cell.right { color: var(--accent-2); }
+.lr-cell.label {
+  font-size: 0.85rem; font-weight: 600; color: var(--text-1); flex-direction: column; gap: 0.2rem;
+}
+.lr-cell .icon { font-size: 1rem; }
+.lr-cell .sublabel { font-size: 0.7rem; color: var(--text-2); font-weight: 400; }
+.lr-cell.weaker { background: rgba(248,113,113,0.08); }
+
+/* LSI Gauge */
+.lsi-section { margin-top: 1.2rem; }
+.lsi-item {
+  background: var(--bg-2); border-radius: 10px; padding: 1rem;
+  margin-bottom: 0.8rem; border: 1px solid var(--border);
+}
+.lsi-header {
+  display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;
+}
+.lsi-label { font-size: 0.85rem; color: var(--text-1); }
+.lsi-value { font-size: 1.3rem; font-weight: 700; }
+.lsi-value.good { color: var(--accent); }
+.lsi-value.warning { color: var(--amber); }
+.lsi-value.danger { color: var(--accent-2); }
+.lsi-bar {
+  width: 100%; height: 8px; background: var(--bg-0); border-radius: 4px;
+  position: relative; overflow: hidden;
+}
+.lsi-bar-fill { height: 100%; border-radius: 4px; transition: width 0.6s ease; }
+.lsi-bar-fill.good { background: var(--accent); }
+.lsi-bar-fill.warning { background: var(--amber); }
+.lsi-bar-fill.danger { background: var(--accent-2); }
+.lsi-threshold {
+  position: absolute; top: -3px; height: 14px; width: 2px;
+  background: var(--text-2);
+}
+.lsi-note { font-size: 0.75rem; color: var(--text-2); margin-top: 0.4rem; }
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  padding: 0.7rem 1.5rem; border-radius: 10px; border: none;
+  font-size: 0.9rem; font-weight: 600; cursor: pointer;
+  transition: all 0.2s;
+}
+.btn-primary { background: var(--accent); color: #0e1117; }
+.btn-primary:hover { filter: brightness(1.1); transform: translateY(-1px); }
+.btn-secondary { background: var(--bg-2); color: var(--text-0); border: 1px solid var(--border); }
+.btn-secondary:hover { border-color: var(--accent); }
+.btn-danger { background: var(--accent-2); color: white; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-row { display: flex; gap: 0.8rem; margin-top: 1rem; flex-wrap: wrap; }
+
+.status { color: var(--text-2); font-size: 0.85rem; margin-top: 0.5rem; min-height: 1.2em; }
+
+.frame-info {
+  position: absolute; bottom: 8px; left: 8px; background: rgba(0,0,0,0.7);
+  color: var(--accent); font-size: 0.75rem; padding: 0.3rem 0.6rem;
+  border-radius: 6px; font-family: monospace;
+}
+
+.instructions { color: var(--text-1); font-size: 0.85rem; line-height: 1.7; }
+.instructions li { margin-bottom: 0.3rem; }
+.instructions strong { color: var(--text-0); }
+
+.verdict {
+  background: var(--bg-2); border-radius: 10px; padding: 1rem;
+  border: 1px solid var(--border); margin-top: 1rem;
+  font-size: 0.9rem; line-height: 1.7;
+}
+.verdict .emoji { font-size: 1.5rem; margin-right: 0.5rem; }
+.verdict strong { color: var(--accent); }
+
+.credit {
+  text-align: center; margin-top: 2rem; padding: 1rem;
+  color: var(--text-2); font-size: 0.75rem; line-height: 1.6;
+}
+.credit a { color: var(--accent); text-decoration: none; }
+.credit a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>⚖️ 左右バランス分析</h1>
+  <p class="subtitle">動画またはカメラからAI（MediaPipe）が膝外反角の左右差を自動計測し，Limb Symmetry Index（LSI）を算出します．<br>登山の岩稜帯での三点支持に必要な左右バランスの評価に．</p>
+
+  <!-- Instructions -->
+  <div class="card">
+    <h2>📋 撮影ガイド</h2>
+    <ol class="instructions">
+      <li><strong>正面</strong>からの<strong>スクワット</strong>または<strong>歩行動画</strong>を撮影してください</li>
+      <li>カメラは<strong>膝の高さ</strong>に固定し，全身が映るようにします</li>
+      <li>できれば<strong>短パン</strong>（膝が見える服装）で撮影</li>
+      <li>平坦な場所でまっすぐ歩く or スクワットする動画が最も正確です</li>
+    </ol>
+  </div>
+
+  <!-- Input -->
+  <div class="card">
+    <h2>📂 入力ソース</h2>
+    <div class="mode-toggle">
+      <button class="mode-btn active" id="modeFile" onclick="setMode('file')">🎬 動画ファイル</button>
+      <button class="mode-btn" id="modeCamera" onclick="setMode('camera')">📷 カメラ（リアルタイム）</button>
+    </div>
+
+    <div id="fileSection">
+      <div class="upload-area" id="uploadArea" onclick="document.getElementById('videoInput').click()">
+        <div class="upload-icon">🎬</div>
+        <div class="upload-text">動画ファイルをドロップ or クリックして選択<br>（MP4 / MOV / WebM）</div>
+      </div>
+      <div style="text-align:center;margin-top:0.6rem">
+        <a href="#" id="sampleLink" onclick="loadSampleVideo(event)" style="color:var(--accent);font-size:0.85rem;text-decoration:underline">🎥 サンプル動画でデモを試す</a>
+      </div>
+      <input type="file" id="videoInput" accept="video/*" style="display:none">
+    </div>
+
+    <div id="cameraSection" style="display:none">
+      <div class="btn-row" style="margin-top:0;margin-bottom:1rem">
+        <button class="btn btn-primary" id="startCamBtn" onclick="startCamera()">📷 カメラ起動</button>
+      </div>
+    </div>
+
+    <div class="video-container" id="videoContainer">
+      <video id="video" muted playsinline></video>
+      <canvas id="canvas"></canvas>
+      <div class="live-indicator" id="liveIndicator">● LIVE</div>
+      <div class="live-stats" id="liveStats"></div>
+      <div class="frame-info" id="frameInfo"></div>
+    </div>
+
+    <div class="progress-bar" id="progressBar">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+    <div class="status" id="status"></div>
+
+    <div class="btn-row">
+      <button class="btn btn-primary" id="analyzeBtn" disabled onclick="analyze()">🔬 分析開始（動画）</button>
+      <button class="btn btn-primary" id="liveAnalyzeBtn" style="display:none" onclick="startLiveAnalysis()">🔬 リアルタイム計測開始</button>
+      <button class="btn btn-danger" id="liveStopBtn" style="display:none" onclick="stopLiveAnalysis()">⏹ 計測停止</button>
+      <button class="btn btn-secondary" id="resetBtn" style="display:none" onclick="reset()">🔄 リセット</button>
+    </div>
+  </div>
+
+  <!-- Results -->
+  <div class="results" id="results">
+    <div class="card">
+      <h2>⚖️ 左右比較（中央値）</h2>
+      <div class="lr-grid" id="lrGrid">
+        <div class="lr-header left">左脚 (L)</div>
+        <div class="lr-header center">指標</div>
+        <div class="lr-header right">右脚 (R)</div>
+      </div>
+      <h2 style="margin-top:1.2rem">📊 Limb Symmetry Index (LSI)</h2>
+      <div class="lsi-section" id="lsiSection"></div>
+      <div class="verdict" id="verdict"></div>
+      <div class="btn-row">
+        <button class="btn btn-secondary" id="replayBtn" onclick="playWithOverlay()">▶ スケルトン付き再生</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="credit">
+    Powered by <a href="https://ai.google.dev/edge/mediapipe" target="_blank">MediaPipe</a> — 全ての処理はブラウザ内で完結します（データは送信されません）<br>
+    <a href="https://gpx.ikari.io" target="_blank">CAIRN — Climbing & Alpine Intelligence for Risk Navigation</a>
+  </div>
+</div>
+
+<script type="module">
+import { PoseLandmarker, FilesetResolver } from
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+let poseLandmarker = null;
+let videoEl, canvasEl, ctx;
+let allFrameAngles = [];
+let isAnalyzing = false;
+let isLive = false;
+let liveAnimId = null;
+let cameraStream = null;
+let currentMode = 'file';
+
+// ── MediaPipe Init ──
+async function initPose() {
+  document.getElementById('status').textContent = '⏳ AIモデルを読み込み中...';
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  );
+  poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task",
+      delegate: "GPU"
+    },
+    runningMode: "VIDEO",
+    numPoses: 1,
+    minPoseDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5,
+  });
+  document.getElementById('status').textContent = '✅ AIモデル準備完了';
+  document.getElementById('analyzeBtn').disabled = false;
+}
+
+// ── Mode Toggle ──
+window.setMode = function(mode) {
+  currentMode = mode;
+  document.getElementById('modeFile').classList.toggle('active', mode === 'file');
+  document.getElementById('modeCamera').classList.toggle('active', mode === 'camera');
+  document.getElementById('fileSection').style.display = mode === 'file' ? 'block' : 'none';
+  document.getElementById('cameraSection').style.display = mode === 'camera' ? 'block' : 'none';
+  document.getElementById('analyzeBtn').style.display = mode === 'file' ? 'inline-flex' : 'none';
+  document.getElementById('liveAnalyzeBtn').style.display = 'none';
+  document.getElementById('liveStopBtn').style.display = 'none';
+  if (mode === 'file' && cameraStream) stopCamera();
+};
+
+// ── Camera ──
+window.startCamera = async function() {
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+    videoEl = document.getElementById('video');
+    canvasEl = document.getElementById('canvas');
+    ctx = canvasEl.getContext('2d');
+    videoEl.srcObject = cameraStream;
+    videoEl.play();
+    videoEl.onloadedmetadata = () => {
+      canvasEl.width = videoEl.videoWidth;
+      canvasEl.height = videoEl.videoHeight;
+      document.getElementById('videoContainer').style.display = 'block';
+      document.getElementById('liveIndicator').style.display = 'block';
+      document.getElementById('startCamBtn').style.display = 'none';
+      document.getElementById('liveAnalyzeBtn').style.display = 'inline-flex';
+      document.getElementById('resetBtn').style.display = 'inline-flex';
+      document.getElementById('status').textContent = `📷 カメラ起動: ${videoEl.videoWidth}x${videoEl.videoHeight}`;
+    };
+  } catch(e) {
+    document.getElementById('status').textContent = `❌ カメラアクセス拒否: ${e.message}`;
+  }
+};
+
+function stopCamera() {
+  if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
+  document.getElementById('liveIndicator').style.display = 'none';
+  document.getElementById('liveStats').style.display = 'none';
+}
+
+// ── Angle Computation (L vs R separated) ──
+function computeAnglesLR(landmarks) {
+  const lHip = landmarks[23], rHip = landmarks[24];
+  const lKnee = landmarks[25], rKnee = landmarks[26];
+  const lAnkle = landmarks[27], rAnkle = landmarks[28];
+  const lHeel = landmarks[29], rHeel = landmarks[30];
+  const lFoot = landmarks[31], rFoot = landmarks[32];
+
+  const vis = (p) => p.visibility > 0.5;
+  if (!vis(lKnee) || !vis(rKnee) || !vis(lAnkle) || !vis(rAnkle)) return null;
+
+  const valgusL = Math.abs(180 - computeAngle2D(lHip, lKnee, lAnkle));
+  const valgusR = Math.abs(180 - computeAngle2D(rHip, rKnee, rAnkle));
+
+  let toeOutL = 0, toeOutR = 0;
+  if (vis(lHeel) && vis(lFoot)) {
+    const dx = lFoot.x - lHeel.x, dy = lFoot.y - lHeel.y;
+    toeOutL = Math.atan2(Math.abs(dx), Math.abs(dy)) * 180 / Math.PI;
+  }
+  if (vis(rHeel) && vis(rFoot)) {
+    const dx = rFoot.x - rHeel.x, dy = rFoot.y - rHeel.y;
+    toeOutR = Math.atan2(Math.abs(dx), Math.abs(dy)) * 180 / Math.PI;
+  }
+
+  return {
+    valgus_L: valgusL, valgus_R: valgusR,
+    toeOut_L: toeOutL, toeOut_R: toeOutR,
+  };
+}
+
+function computeAngle2D(a, b, c) {
+  const ba = { x: a.x - b.x, y: a.y - b.y };
+  const bc = { x: c.x - b.x, y: c.y - b.y };
+  const dot = ba.x * bc.x + ba.y * bc.y;
+  const magBA = Math.sqrt(ba.x * ba.x + ba.y * ba.y);
+  const magBC = Math.sqrt(bc.x * bc.x + bc.y * bc.y);
+  if (magBA === 0 || magBC === 0) return 180;
+  const cos = Math.max(-1, Math.min(1, dot / (magBA * magBC)));
+  return Math.acos(cos) * 180 / Math.PI;
+}
+
+// ── Live Analysis ──
+window.startLiveAnalysis = function() {
+  if (!poseLandmarker || !videoEl) return;
+  isLive = true;
+  allFrameAngles = [];
+  document.getElementById('liveAnalyzeBtn').style.display = 'none';
+  document.getElementById('liveStopBtn').style.display = 'inline-flex';
+  document.getElementById('liveStats').style.display = 'block';
+  document.getElementById('results').style.display = 'none';
+  document.getElementById('status').textContent = '🔴 リアルタイム計測中... 歩いてください';
+
+  const liveLoop = () => {
+    if (!isLive) return;
+    const ts = performance.now();
+    const result = poseLandmarker.detectForVideo(videoEl, ts);
+    ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    if (result.landmarks && result.landmarks.length > 0) {
+      const lm = result.landmarks[0];
+      const angles = computeAnglesLR(lm);
+      if (angles) {
+        allFrameAngles.push(angles);
+        drawSkeleton(lm, angles);
+        const n = allFrameAngles.length;
+        const avg = (key) => allFrameAngles.reduce((s, a) => s + a[key], 0) / n;
+        document.getElementById('liveStats').innerHTML =
+          `Frames: ${n}<br>` +
+          `Valgus L: ${avg('valgus_L').toFixed(1)}° | R: ${avg('valgus_R').toFixed(1)}°<br>` +
+          `LSI: ${computeLSI(avg('valgus_L'), avg('valgus_R')).toFixed(0)}%`;
+      } else {
+        drawSkeleton(lm, null);
+      }
+    }
+    document.getElementById('frameInfo').textContent = `${allFrameAngles.length} frames`;
+    liveAnimId = requestAnimationFrame(liveLoop);
+  };
+  liveAnimId = requestAnimationFrame(liveLoop);
+};
+
+window.stopLiveAnalysis = function() {
+  isLive = false;
+  if (liveAnimId) cancelAnimationFrame(liveAnimId);
+  document.getElementById('liveStopBtn').style.display = 'none';
+  document.getElementById('liveAnalyzeBtn').style.display = 'inline-flex';
+  if (allFrameAngles.length < 5) {
+    document.getElementById('status').textContent = `❌ フレーム不足 (${allFrameAngles.length})。もう少し歩いてください。`;
+    return;
+  }
+  showResults();
+};
+
+// ── File Upload ──
+const videoInput = document.getElementById('videoInput');
+const uploadArea = document.getElementById('uploadArea');
+
+videoInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  loadVideo(file);
+});
+
+uploadArea.addEventListener('dragover', (e) => { e.preventDefault(); uploadArea.classList.add('active'); });
+uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('active'));
+uploadArea.addEventListener('drop', (e) => {
+  e.preventDefault(); uploadArea.classList.remove('active');
+  const file = e.dataTransfer.files[0];
+  if (file && file.type.startsWith('video/')) loadVideo(file);
+});
+
+function loadVideo(file) {
+  videoEl = document.getElementById('video');
+  canvasEl = document.getElementById('canvas');
+  ctx = canvasEl.getContext('2d');
+  const url = URL.createObjectURL(file);
+  videoEl.srcObject = null;
+  videoEl.src = url;
+  videoEl.onloadedmetadata = () => {
+    canvasEl.width = videoEl.videoWidth;
+    canvasEl.height = videoEl.videoHeight;
+    document.getElementById('videoContainer').style.display = 'block';
+    document.getElementById('uploadArea').style.display = 'none';
+    document.getElementById('status').textContent = `📹 ${file.name} (${(file.size/1024/1024).toFixed(1)}MB, ${videoEl.duration.toFixed(1)}s)`;
+    if (poseLandmarker) document.getElementById('analyzeBtn').disabled = false;
+    document.getElementById('resetBtn').style.display = 'inline-flex';
+  };
+}
+
+// ── File Analysis ──
+window.analyze = async function() {
+  if (!poseLandmarker || !videoEl) return;
+  isAnalyzing = true;
+  allFrameAngles = [];
+  const analyzeBtn = document.getElementById('analyzeBtn');
+  analyzeBtn.disabled = true;
+  analyzeBtn.textContent = '⏳ 分析中...';
+  document.getElementById('progressBar').style.display = 'block';
+  document.getElementById('results').style.display = 'none';
+
+  const duration = videoEl.duration;
+  const fps = 10;
+  const totalFrames = Math.floor(duration * fps);
+  let processed = 0;
+
+  videoEl.currentTime = 0;
+
+  for (let i = 0; i < totalFrames; i++) {
+    const time = i / fps;
+    videoEl.currentTime = time;
+    await new Promise(r => { videoEl.onseeked = r; setTimeout(r, 200); });
+
+    const ts = performance.now();
+    const result = poseLandmarker.detectForVideo(videoEl, ts);
+
+    if (result.landmarks && result.landmarks.length > 0) {
+      const lm = result.landmarks[0];
+      const angles = computeAnglesLR(lm);
+      if (angles) allFrameAngles.push(angles);
+      ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+      ctx.drawImage(videoEl, 0, 0);
+      drawSkeleton(lm, angles);
+    }
+
+    processed++;
+    const pct = (processed / totalFrames * 100).toFixed(0);
+    document.getElementById('progressFill').style.width = pct + '%';
+    document.getElementById('status').textContent = `フレーム ${processed}/${totalFrames} を処理中...`;
+    document.getElementById('frameInfo').textContent = `Frame ${processed}/${totalFrames}`;
+  }
+
+  isAnalyzing = false;
+  analyzeBtn.textContent = '🔬 分析開始（動画）';
+  document.getElementById('progressBar').style.display = 'none';
+
+  if (allFrameAngles.length < 5) {
+    document.getElementById('status').textContent = '❌ ポーズ検出が不十分です。撮影ガイドを確認してください。';
+    analyzeBtn.disabled = false;
+    return;
+  }
+  showResults();
+};
+
+// ── Skeleton Drawing (L=blue, R=red) ──
+function drawSkeleton(landmarks, angles) {
+  const w = canvasEl.width, h = canvasEl.height;
+  const toXY = (p) => ({ x: p.x * w, y: p.y * h });
+
+  const leftConns = [[23,25],[25,27],[27,29],[29,31],[27,31]];
+  const rightConns = [[24,26],[26,28],[28,30],[30,32],[28,32]];
+  const centerConns = [[23,24],[23,11],[24,12],[11,12],[11,13],[13,15],[12,14],[14,16]];
+
+  function drawConns(conns, color) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    for (const [a, b] of conns) {
+      if (landmarks[a].visibility > 0.3 && landmarks[b].visibility > 0.3) {
+        const pa = toXY(landmarks[a]), pb = toXY(landmarks[b]);
+        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+      }
+    }
+  }
+
+  drawConns(leftConns, 'rgba(96,165,250,0.7)');
+  drawConns(rightConns, 'rgba(248,113,113,0.7)');
+  drawConns(centerConns, 'rgba(110,231,183,0.4)');
+
+  for (let i = 23; i <= 32; i++) {
+    if (landmarks[i].visibility > 0.3) {
+      const p = toXY(landmarks[i]);
+      const isLeft = i % 2 === 1;
+      ctx.fillStyle = isLeft ? '#60a5fa' : '#f87171';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  if (angles) {
+    ctx.font = '13px Inter, sans-serif';
+    const lKnee = toXY(landmarks[25]);
+    const rKnee = toXY(landmarks[26]);
+    ctx.fillStyle = '#60a5fa';
+    ctx.fillText(`L: ${angles.valgus_L.toFixed(1)}°`, lKnee.x - 50, lKnee.y - 10);
+    ctx.fillStyle = '#f87171';
+    ctx.fillText(`R: ${angles.valgus_R.toFixed(1)}°`, rKnee.x + 10, rKnee.y - 10);
+  }
+}
+
+// ── LSI Computation ──
+function computeLSI(valL, valR) {
+  const stronger = Math.max(valL, valR);
+  const weaker = Math.min(valL, valR);
+  if (stronger === 0) return 100;
+  return (weaker / stronger) * 100;
+}
+
+// ── Results ──
+function showResults() {
+  const n = allFrameAngles.length;
+  const median = (arr) => {
+    const sorted = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  };
+
+  const vL = median(allFrameAngles.map(a => a.valgus_L));
+  const vR = median(allFrameAngles.map(a => a.valgus_R));
+  const tL = median(allFrameAngles.map(a => a.toeOut_L));
+  const tR = median(allFrameAngles.map(a => a.toeOut_R));
+
+  const grid = document.getElementById('lrGrid');
+  grid.innerHTML = `
+    <div class="lr-header left">左脚 (L)</div>
+    <div class="lr-header center">指標</div>
+    <div class="lr-header right">右脚 (R)</div>
+  `;
+
+  function addRow(label, sublabel, icon, leftVal, rightVal) {
+    const weakerSide = leftVal > rightVal ? 'left' : leftVal < rightVal ? 'right' : '';
+    grid.innerHTML += `
+      <div class="lr-cell left ${weakerSide === 'left' ? 'weaker' : ''}">${leftVal.toFixed(1)}°</div>
+      <div class="lr-cell label"><span class="icon">${icon}</span>${label}<span class="sublabel">${sublabel}</span></div>
+      <div class="lr-cell right ${weakerSide === 'right' ? 'weaker' : ''}">${rightVal.toFixed(1)}°</div>
+    `;
+  }
+
+  addRow('膝外反角', 'Knee Valgus', '🦵', vL, vR);
+  addRow('つま先外旋角', 'Toe-out', '👟', tL, tR);
+
+  const lsiSection = document.getElementById('lsiSection');
+  lsiSection.innerHTML = '';
+
+  function addLSI(label, leftVal, rightVal) {
+    const lsi = computeLSI(leftVal, rightVal);
+    const diff = Math.abs(leftVal - rightVal);
+    const diffPct = Math.max(leftVal, rightVal) > 0 ? (diff / Math.max(leftVal, rightVal) * 100) : 0;
+    const cls = lsi >= 90 ? 'good' : lsi >= 75 ? 'warning' : 'danger';
+    const weaker = leftVal > rightVal ? '右' : leftVal < rightVal ? '左' : '均等';
+    const note = lsi >= 90
+      ? `○ 左右差 ${diffPct.toFixed(0)}% — 正常範囲`
+      : lsi >= 75
+        ? `△ 左右差 ${diffPct.toFixed(0)}% — ${weaker}がやや弱い`
+        : `⚠️ 左右差 ${diffPct.toFixed(0)}% — ${weaker}が明らかに弱い`;
+
+    lsiSection.innerHTML += `
+      <div class="lsi-item">
+        <div class="lsi-header">
+          <span class="lsi-label">${label}</span>
+          <span class="lsi-value ${cls}">${lsi.toFixed(0)}%</span>
+        </div>
+        <div class="lsi-bar">
+          <div class="lsi-bar-fill ${cls}" style="width:${lsi}%"></div>
+          <div class="lsi-threshold" style="left:90%"></div>
+        </div>
+        <div class="lsi-note">${note}（LSI 90%以上が目標 — ACL-RTS基準準拠）</div>
+      </div>
+    `;
+  }
+
+  addLSI('🦵 膝外反角の左右差', vL, vR);
+  addLSI('👟 つま先外旋角の左右差', tL, tR);
+
+  const valgusLSI = computeLSI(vL, vR);
+  const toeOutLSI = computeLSI(tL, tR);
+  const minLSI = Math.min(valgusLSI, toeOutLSI);
+  const verdict = document.getElementById('verdict');
+
+  if (minLSI >= 90) {
+    verdict.innerHTML = `<span class="emoji">✅</span> <strong>左右バランスは正常範囲です</strong>（LSI ${minLSI.toFixed(0)}%）<br>
+      <span style="color:var(--text-2);font-size:0.85rem">三点支持に必要な左右の動的バランスが確保されていると推定されます．</span>`;
+  } else if (minLSI >= 75) {
+    const weaker = vL > vR ? '左' : '右';
+    verdict.innerHTML = `<span class="emoji">⚠️</span> <strong>左右差が検出されました</strong>（LSI ${minLSI.toFixed(0)}%）<br>
+      <span style="color:var(--text-2);font-size:0.85rem">${weaker}脚の動的バランスがやや弱い傾向です．片足トレーニング（ブルガリアンスクワット・クラムシェル）で弱い側を重点的に強化してください．</span>`;
+  } else {
+    const weaker = vL > vR ? '左' : '右';
+    verdict.innerHTML = `<span class="emoji">🔴</span> <strong>顕著な左右差が検出されました</strong>（LSI ${minLSI.toFixed(0)}%）<br>
+      <span style="color:var(--text-2);font-size:0.85rem">${weaker}脚の動的バランスに明確な弱さがあります．岩稜帯での三点支持に影響する可能性があります．片足トレーニングで改善を図り，定期的に再計測してください．</span>`;
+  }
+
+  document.getElementById('results').style.display = 'block';
+  document.getElementById('replayBtn').style.display = currentMode === 'file' ? 'inline-flex' : 'none';
+  document.getElementById('status').textContent = `✅ 分析完了: ${n}フレームから左右の角度を算出しました`;
+}
+
+// ── Playback ──
+window.playWithOverlay = async function() {
+  if (!poseLandmarker || !videoEl || currentMode !== 'file') return;
+  videoEl.currentTime = 0;
+  videoEl.play();
+  const drawFrame = () => {
+    if (videoEl.paused || videoEl.ended) return;
+    const ts = performance.now();
+    const result = poseLandmarker.detectForVideo(videoEl, ts);
+    ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    if (result.landmarks && result.landmarks.length > 0) {
+      const angles = computeAnglesLR(result.landmarks[0]);
+      drawSkeleton(result.landmarks[0], angles);
+    }
+    requestAnimationFrame(drawFrame);
+  };
+  requestAnimationFrame(drawFrame);
+};
+
+// ── Reset ──
+window.reset = function() {
+  isLive = false;
+  if (liveAnimId) cancelAnimationFrame(liveAnimId);
+  stopCamera();
+  document.getElementById('videoContainer').style.display = 'none';
+  document.getElementById('uploadArea').style.display = 'block';
+  document.getElementById('results').style.display = 'none';
+  document.getElementById('resetBtn').style.display = 'none';
+  document.getElementById('progressBar').style.display = 'none';
+  document.getElementById('liveAnalyzeBtn').style.display = 'none';
+  document.getElementById('liveStopBtn').style.display = 'none';
+  document.getElementById('startCamBtn').style.display = 'inline-flex';
+  document.getElementById('status').textContent = '✅ AIモデル準備完了';
+  document.getElementById('analyzeBtn').disabled = false;
+  document.getElementById('analyzeBtn').textContent = '🔬 分析開始（動画）';
+  allFrameAngles = [];
+  videoInput.value = '';
+};
+
+// ── Sample Video ──
+window.loadSampleVideo = async function(e) {
+  e.preventDefault();
+  document.getElementById('status').textContent = '⏳ サンプル動画を読み込み中...';
+  try {
+    const resp = await fetch('sample.mp4');
+    if (!resp.ok) throw new Error('動画の取得に失敗: ' + resp.status);
+    const blob = await resp.blob();
+    const file = new File([blob], 'sample_squat.mp4', { type: 'video/mp4' });
+    loadVideo(file);
+  } catch(err) {
+    document.getElementById('status').textContent = '❌ ' + err.message;
+  }
+};
+
+// ── Init ──
+initPose();
+</script>
+</body>
+</html>
